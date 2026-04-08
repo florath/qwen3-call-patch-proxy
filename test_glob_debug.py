@@ -11,12 +11,13 @@ import asyncio
 import json
 import os
 import sys
-from aiohttp import web
 
+from aiohttp import web
 
 # ---------------------------------------------------------------------------
 # Scenarios – each returns a list of SSE chunks the mock backend will stream
 # ---------------------------------------------------------------------------
+
 
 def _sse(data: dict) -> str:
     return f"data: {json.dumps(data)}\n\n"
@@ -110,7 +111,8 @@ def scenario_incomplete_json_recovery():
 def scenario_xml_glob():
     """Glob expressed as an XML tool call in the content stream."""
     return [
-        _sse(_delta(content="<function=glob><parameter=glob_pattern>**/*.py</parameter></function>")),
+        _sse(_delta(
+            content="<function=glob><parameter=glob_pattern>**/*.py</parameter></function>")),
         _sse(_delta(finish="tool_calls")),
         "data: [DONE]\n\n",
     ]
@@ -156,7 +158,8 @@ async def mock_llm_handler(request: web.Request) -> web.StreamResponse:
     resp.headers["Cache-Control"] = "no-cache"
     await resp.prepare(request)
 
-    print(f"  [mock-backend] Streaming {len(current_scenario_chunks)} chunks", flush=True)
+    print(
+        f"  [mock-backend] Streaming {len(current_scenario_chunks)} chunks", flush=True)
     for chunk in current_scenario_chunks:
         await resp.write(chunk.encode())
         await asyncio.sleep(0.01)
@@ -223,7 +226,8 @@ async def run_scenario(name: str, chunks: list[str]):
             })
 
     if tool_calls_seen:
-        print(f"  Tool calls sent to client ({len(tool_calls_seen)} total):", flush=True)
+        print(
+            f"  Tool calls sent to client ({len(tool_calls_seen)} total):", flush=True)
         for i, tc in enumerate(tool_calls_seen):
             print(f"    [{i}] name={tc['name']!r}  id={tc['id']!r}", flush=True)
             try:
@@ -257,10 +261,12 @@ async def main():
     await asyncio.sleep(0.5)
 
     # Run selected or all scenarios
-    scenarios_to_run = sys.argv[1:] if len(sys.argv) > 1 else list(SCENARIOS.keys())
+    scenarios_to_run = sys.argv[1:] if len(
+        sys.argv) > 1 else list(SCENARIOS.keys())
     for name in scenarios_to_run:
         if name not in SCENARIOS:
-            print(f"Unknown scenario: {name!r}. Available: {list(SCENARIOS.keys())}", flush=True)
+            print(
+                f"Unknown scenario: {name!r}. Available: {list(SCENARIOS.keys())}", flush=True)
             continue
         await run_scenario(name, SCENARIOS[name]())
         await asyncio.sleep(0.3)

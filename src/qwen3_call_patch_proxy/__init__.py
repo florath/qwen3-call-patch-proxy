@@ -18,19 +18,28 @@ Repository: https://github.com/yourusername/qwen3-call-patch-proxy
 """
 
 import argparse
-import aiohttp
-from aiohttp import web
+import asyncio
 import json
 import logging
 import re
 import tempfile
-import yaml
-import asyncio
+import uuid
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Dict, Any, Optional, List
-from dataclasses import dataclass, field
-import uuid
+from typing import Any, Dict, List
+
+import aiohttp
+import yaml
+from aiohttp import web
+
+# Pre-compiled patterns for tool-call XML detection and parsing
+_TC_JSON_START_RE = re.compile(r"<tool_call>\s*\{")
+_TC_FUNC_START_RE = re.compile(r"<function=(\w+)>\s*")
+_TC_END_TAG_RE = re.compile(r"</tool_call>")
+_TC_FUNC_CLOSE_RE = re.compile(r"\s*</function>\s*$")
+_TC_PARAM_START_RE = re.compile(r"<parameter=(\w+)>\s*")
+_TC_PARAM_CLOSE_RE = re.compile(r"\s*</parameter>\s*$")
 
 # === CONFIGURATION DEFAULTS ===
 DEFAULT_TARGET_URL = "http://127.0.0.1:8080"
@@ -100,7 +109,8 @@ class RequestState:
     tool_buffers: Dict[str, ToolBuffer] = field(default_factory=dict)
     created_at: datetime = field(default_factory=datetime.now)
     content_buffer: str = ""  # Buffer for accumulating XML content
-    sent_tool_signatures: List[str] = field(default_factory=list)  # For duplicate detection
+    sent_tool_signatures: List[str] = field(
+        default_factory=list)  # For duplicate detection
 
     def cleanup_expired_buffers(self, timeout_seconds: int):
         expired_ids = [
@@ -342,7 +352,8 @@ async def handle_request(request: web.Request):
     verbose = request.app.get('verbose', False)
     start_time = datetime.now()
 
-    console_logger.info(f"[{request_id}] --> {request.method} {request.rel_url}")
+    console_logger.info(
+        f"[{request_id}] --> {request.method} {request.rel_url}")
     logger.debug(f"[{request_id}] --> {request.method} {request.rel_url}")
 
     # Create request state
@@ -363,7 +374,8 @@ async def handle_request(request: web.Request):
         async with aiohttp.ClientSession() as session:
             async with session.request(method=request.method, url=target_url,
                                        headers=headers, data=data, allow_redirects=False) as resp:
-                elapsed = int((datetime.now() - start_time).total_seconds() * 1000)
+                elapsed = int(
+                    (datetime.now() - start_time).total_seconds() * 1000)
                 console_logger.info(
                     f"[{request_id}] <-- {resp.status} {resp.reason} ({elapsed}ms)")
                 logger.debug(
@@ -433,7 +445,8 @@ async def handle_request(request: web.Request):
                                         console_logger.info(
                                             f"[{request_id}] ⚠️  DUPLICATE tool call sent: {fn.get('name')}")
                                     else:
-                                        req_state.sent_tool_signatures.append(sig)
+                                        req_state.sent_tool_signatures.append(
+                                            sig)
                                         logger.info(
                                             f"[{request_id}] → SENDING tool call to client: "
                                             f"name={fn.get('name')!r} id={tc.get('id')!r} "
@@ -525,29 +538,31 @@ async def process_sse_event(event: dict, request_id: str) -> dict:
         request_state.content_buffer += content
 
         # Check if we have a complete XML tool call
-        xml_tool_call = detect_and_convert_xml_tool_call(
+        xml_tool_calls = detect_and_convert_xml_tool_call(
             request_state.content_buffer)
-        if xml_tool_call:
+        if xml_tool_calls:
+            names = ", ".join(
+                tc["function_name"] for tc in xml_tool_calls)
             console_logger.info(
-                f"[{request_id}] 🔀 XML→JSON: {xml_tool_call['function_name']}")
+                f"[{request_id}] XML→JSON: {names}")
             logger.info(
-                f"[{request_id}] Detected XML tool call, converting to JSON format")
+                f"[{request_id}] Detected XML tool call(s), "
+                f"converting to JSON format")
 
-            # Create proper JSON tool call format
-            fixed_call_id = f"call_{uuid.uuid4().hex[:24]}"
-            args_str = json.dumps(
-                xml_tool_call["arguments"],
-                ensure_ascii=False)
-
-            # Replace content with tool_calls
-            delta["tool_calls"] = [{
-                "index": 0,
-                "id": fixed_call_id,
-                "function": {
-                    "name": xml_tool_call["function_name"],
-                    "arguments": args_str
+            # Build tool_calls list from all detected calls
+            delta["tool_calls"] = [
+                {
+                    "index": i,
+                    "id": f"call_{uuid.uuid4().hex[:24]}",
+                    "function": {
+                        "name": tc["function_name"],
+                        "arguments": json.dumps(
+                            tc["arguments"],
+                            ensure_ascii=False),
+                    },
                 }
-            }]
+                for i, tc in enumerate(xml_tool_calls)
+            ]
             # Remove the XML content to prevent display
             delta["content"] = ""
 
@@ -555,7 +570,8 @@ async def process_sse_event(event: dict, request_id: str) -> dict:
             request_state.content_buffer = ""
 
             logger.debug(
-                f"[{request_id}] Converted XML to JSON tool call: {xml_tool_call['function_name']}")
+                f"[{request_id}] Converted XML to JSON: "
+                f"{names}")
         else:
             # Check if buffer is getting too large and clear it periodically
             max_buffer_size = fix_engine.get_setting(
@@ -692,7 +708,8 @@ async def process_sse_event(event: dict, request_id: str) -> dict:
 
             if fix_engine.get_setting('detailed_logging', True):
                 logger.debug(
-                    f"[{request_id}] Named buffer {call_id} ({buffer.tool_name}) += {frag!r} (total: {len(buffer.content)} chars)")
+                    f"[{request_id}] Named buffer {call_id} ({buffer.tool_name})"
+                    f" += {frag!r} (total: {len(buffer.content)} chars)")
 
             if buffer.content and is_json_complete(buffer.content):
                 console_logger.info(
@@ -793,7 +810,8 @@ async def process_complete_buffer(
         if final_tool_name != tool_name:
             tool["function"]["name"] = final_tool_name
             logger.debug(
-                f"[{request_id}] Converted tool call {call_id} ({tool_name}→{final_tool_name}): {len(fixed_args_str)} chars")
+                f"[{request_id}] Converted tool call {call_id}"
+                f" ({tool_name}→{final_tool_name}): {len(fixed_args_str)} chars")
         else:
             logger.debug(
                 f"[{request_id}] Fixed tool call {call_id} ({tool_name}): {len(fixed_args_str)} chars")
@@ -893,7 +911,8 @@ async def process_remaining_buffers(request_id: str, response):
                 if not fixed_json:
                     # try_fix_incomplete_json only handles missing brackets.
                     # Use the recovery heuristics as a second pass.
-                    dummy_tool: dict = {"function": {"name": buffer.tool_name, "arguments": ""}}
+                    dummy_tool: dict = {"function": {
+                        "name": buffer.tool_name, "arguments": ""}}
                     if await try_json_recovery(buffer.content, dummy_tool, buffer.tool_name, request_id):
                         fixed_json = dummy_tool["function"]["arguments"]
                         # Update tool_name in case it was converted
@@ -1085,7 +1104,7 @@ def infer_tool_name_from_content(content: str) -> str:
     # Check for known parameter patterns (simple string matching first)
     if '"todos"' in content:
         return "todowrite"
-    elif '"command"' in content and not '"edits"' in content:
+    elif '"command"' in content and '"edits"' not in content:
         return "bash"
     elif '"file_path"' in content and '"edits"' in content:
         return "multiedit"
@@ -1116,37 +1135,133 @@ def infer_tool_name_from_content(content: str) -> str:
     return ""  # Unknown tool
 
 
-def detect_and_convert_xml_tool_call(content: str) -> dict:
+def _extract_json_tool_calls(content: str) -> list[dict]:
     """
-    Detect XML-format tool calls like <function=glob><parameter=pattern>*.py</parameter></function>
-    and convert them to OpenAI-compatible JSON format.
-    Handles both single and multiple parameters.
+    Extract tool calls from <tool_call>{...}</tool_call> JSON-in-XML format.
+
+    Uses balanced-brace walking with string-escape awareness so that braces
+    inside JSON string values do not confuse the extractor.
+
+    :param content: Raw LLM output text to scan
+    :type content: str
+    :return: List of dicts with keys ``function_name`` and ``arguments``
+    :rtype: list[dict]
     """
+    results = []
+    for m in _TC_JSON_START_RE.finditer(content):
+        start = m.end() - 1  # position of the opening '{'
+        depth = 0
+        in_string = False
+        escape_next = False
+        i = start
+        while i < len(content):
+            ch = content[i]
+            if escape_next:
+                escape_next = False
+            elif ch == "\\" and in_string:
+                escape_next = True
+            elif ch == '"':
+                in_string = not in_string
+            elif not in_string:
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        json_blob = content[start:i + 1]
+                        try:
+                            parsed = json.loads(json_blob)
+                            name = parsed.get("name") or parsed.get(
+                                "function_name", "")
+                            args = parsed.get("arguments") or parsed.get(
+                                "parameters", {})
+                            if name:
+                                results.append(
+                                    {"function_name": name,
+                                     "arguments": args})
+                        except (json.JSONDecodeError, AttributeError):
+                            pass
+                        break
+            i += 1
+    return results
 
-    # First, extract the function name
-    function_match = re.search(r'<function=([^>]+)>', content)
-    if not function_match:
-        return None
 
-    function_name = function_match.group(1).strip()
+def _extract_function_tag_calls(content: str) -> list[dict]:
+    """
+    Extract tool calls from <function=name>...<parameter=k>v... format.
 
-    # Find all parameters within this function call
-    # Pattern to match all parameters: <parameter=name>value</parameter>
-    param_pattern = r'<parameter=([^>]+)>\s*([^<]*?)\s*</parameter>'
-    param_matches = re.findall(param_pattern, content, re.DOTALL)
+    Handles optional closing tags (``</parameter>``, ``</function>``) by
+    using hard boundaries: the next ``<function=`` tag, a ``</tool_call>``
+    tag, or end-of-string.
 
-    if not param_matches:
-        return None
+    :param content: Raw LLM output text to scan
+    :type content: str
+    :return: List of dicts with keys ``function_name`` and ``arguments``
+    :rtype: list[dict]
+    """
+    results = []
+    func_matches = list(_TC_FUNC_START_RE.finditer(content))
+    end_tag_match = _TC_END_TAG_RE.search(content)
+    hard_end = end_tag_match.start() if end_tag_match else len(content)
 
-    # Create JSON arguments object from all parameters
-    args_obj = {}
-    for param_name, param_value in param_matches:
-        args_obj[param_name.strip()] = param_value.strip()
+    for idx, fm in enumerate(func_matches):
+        function_name = fm.group(1)
+        body_start = fm.end()
+        body_end = (
+            func_matches[idx + 1].start()
+            if idx + 1 < len(func_matches)
+            else hard_end
+        )
+        body = content[body_start:body_end]
+        body = _TC_FUNC_CLOSE_RE.sub("", body)
 
-    return {
-        "function_name": function_name,
-        "arguments": args_obj
-    }
+        param_matches = list(_TC_PARAM_START_RE.finditer(body))
+        if not param_matches:
+            continue
+
+        args_obj = {}
+        if len(param_matches) == 1:
+            pm = param_matches[0]
+            value = body[pm.end():]
+            value = _TC_PARAM_CLOSE_RE.sub("", value).strip()
+            args_obj[pm.group(1)] = value
+        else:
+            for pidx, pm in enumerate(param_matches):
+                val_start = pm.end()
+                val_end = (
+                    param_matches[pidx + 1].start()
+                    if pidx + 1 < len(param_matches)
+                    else len(body)
+                )
+                value = body[val_start:val_end]
+                value = _TC_PARAM_CLOSE_RE.sub("", value).strip()
+                args_obj[pm.group(1)] = value
+
+        results.append({"function_name": function_name, "arguments": args_obj})
+    return results
+
+
+def detect_and_convert_xml_tool_call(content: str) -> list[dict]:
+    """
+    Detect XML-format tool calls in LLM output and convert to OpenAI format.
+
+    Supports two formats, tried in order:
+
+    1. ``<tool_call>{"name": "...", "arguments": {...}}</tool_call>``
+    2. ``<function=name><parameter=key>value</parameter></function>``
+
+    Closing tags are optional for format 2; hard boundaries are used instead.
+
+    :param content: Raw LLM output text to scan
+    :type content: str
+    :return: List of dicts, each with keys ``function_name`` (str) and
+             ``arguments`` (dict). Empty list when nothing is detected.
+    :rtype: list[dict]
+    """
+    results = _extract_json_tool_calls(content)
+    if results:
+        return results
+    return _extract_function_tag_calls(content)
 
 
 async def get_fixed_arguments(
@@ -1226,13 +1341,13 @@ def main():
     # Main proxy route (catch-all)
     app.router.add_route("*", "/{tail:.*}", handle_request)
 
-    console_logger.info(f"🔌 Qwen3 Call Patch Proxy starting...")
+    console_logger.info("🔌 Qwen3 Call Patch Proxy starting...")
     console_logger.info(f"   📡 Listening: {args.host}:{args.port}")
     console_logger.info(f"   🎯 Target: {args.target_url}")
     console_logger.info(f"   ⚙️  Config: {CONFIG_FILE}")
     console_logger.info(f"   📝 Log: {LOG_FILE}")
     if args.verbose:
-        console_logger.info(f"   🔊 Verbose: SSE stream logging enabled")
+        console_logger.info("   🔊 Verbose: SSE stream logging enabled")
     logger.info(f"   Health check: http://localhost:{args.port}/_health")
     logger.info(f"   Reload config: POST http://localhost:{args.port}/_reload")
 

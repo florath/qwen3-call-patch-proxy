@@ -4,39 +4,29 @@ Tests targeting uncovered code paths to boost coverage from 52% to 85%+.
 """
 import asyncio
 import json
-import sys
 import os
+import sys
 from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
 import pytest
 from aiohttp import web
+from qwen3_call_patch_proxy import (CONFIG_FILE, RequestState, ToolBuffer,
+                                    ToolFixEngine, cleanup_request,
+                                    detect_and_convert_xml_tool_call,
+                                    fix_engine, get_fixed_arguments,
+                                    handle_request,
+                                    infer_tool_name_from_content,
+                                    is_json_complete, periodic_cleanup,
+                                    process_all_buffers,
+                                    process_complete_buffer,
+                                    process_remaining_buffers,
+                                    process_sse_event, request_states,
+                                    try_fix_incomplete_json, try_json_recovery,
+                                    validate_json_syntax)
 
 sys.path.insert(0, os.path.dirname(__file__))
-
-from qwen3_call_patch_proxy import (
-    CONFIG_FILE,
-    ToolBuffer,
-    ToolFixEngine,
-    RequestState,
-    cleanup_request,
-    detect_and_convert_xml_tool_call,
-    fix_engine,
-    get_fixed_arguments,
-    handle_request,
-    infer_tool_name_from_content,
-    is_json_complete,
-    periodic_cleanup,
-    process_all_buffers,
-    process_complete_buffer,
-    process_remaining_buffers,
-    process_sse_event,
-    request_states,
-    try_fix_incomplete_json,
-    try_json_recovery,
-    validate_json_syntax,
-)
 
 
 # ---------------------------------------------------------------------------
@@ -156,7 +146,8 @@ class TestApplySingleFix:
         :rtype: None
         """
         engine = self._engine()
-        fix = {"name": "f", "parameter": "p", "condition": "is_string", "action": "parse_json_object"}
+        fix = {"name": "f", "parameter": "p",
+               "condition": "is_string", "action": "parse_json_object"}
         args = {"p": '{"key": "val"}'}
         engine._apply_single_fix(args, fix, "req")
         assert args["p"] == {"key": "val"}
@@ -169,7 +160,8 @@ class TestApplySingleFix:
         :rtype: None
         """
         engine = self._engine()
-        fix = {"name": "f", "parameter": "p", "condition": "is_string", "action": "convert_string_to_boolean"}
+        fix = {"name": "f", "parameter": "p", "condition": "is_string",
+               "action": "convert_string_to_boolean"}
         args = {"p": "true"}
         engine._apply_single_fix(args, fix, "req")
         assert args["p"] is True
@@ -182,7 +174,8 @@ class TestApplySingleFix:
         :rtype: None
         """
         engine = self._engine()
-        fix = {"name": "f", "parameter": "p", "condition": "is_string", "action": "convert_string_to_boolean"}
+        fix = {"name": "f", "parameter": "p", "condition": "is_string",
+               "action": "convert_string_to_boolean"}
         args = {"p": "false"}
         engine._apply_single_fix(args, fix, "req")
         assert args["p"] is False
@@ -195,7 +188,8 @@ class TestApplySingleFix:
         :rtype: None
         """
         engine = self._engine()
-        fix = {"name": "f", "parameter": "content", "condition": "exists", "action": "convert_tool_to_write"}
+        fix = {"name": "f", "parameter": "content",
+               "condition": "exists", "action": "convert_tool_to_write"}
         args = {"filePath": "foo.py", "content": "hello"}
         result = engine._apply_single_fix(args, fix, "req")
         assert result == ("write", True)
@@ -208,7 +202,8 @@ class TestApplySingleFix:
         :rtype: None
         """
         engine = self._engine()
-        fix = {"name": "f", "parameter": "content", "condition": "exists", "action": "convert_tool_to_write"}
+        fix = {"name": "f", "parameter": "content",
+               "condition": "exists", "action": "convert_tool_to_write"}
         args = {"content": "hello"}  # missing filePath
         result = engine._apply_single_fix(args, fix, "req")
         assert result is False
@@ -289,8 +284,10 @@ class TestCheckCondition:
         """
         engine = self._engine()
         fix = {"valid_values": ["a", "b"]}
-        assert engine._check_condition({"p": "c"}, "p", "invalid_enum", fix) is True
-        assert engine._check_condition({"p": "a"}, "p", "invalid_enum", fix) is False
+        assert engine._check_condition(
+            {"p": "c"}, "p", "invalid_enum", fix) is True
+        assert engine._check_condition(
+            {"p": "a"}, "p", "invalid_enum", fix) is False
 
     def test_unknown_condition_returns_false(self):
         """
@@ -300,7 +297,8 @@ class TestCheckCondition:
         :rtype: None
         """
         engine = self._engine()
-        assert engine._check_condition({"p": "v"}, "p", "unknown_cond", {}) is False
+        assert engine._check_condition(
+            {"p": "v"}, "p", "unknown_cond", {}) is False
 
 
 class TestFixMalformedJson:
@@ -474,7 +472,8 @@ class TestGetFixedArguments:
         :return: None
         :rtype: None
         """
-        buf = ToolBuffer(call_id="x", tool_name="bash", content='{"command": "ls"}')
+        buf = ToolBuffer(call_id="x", tool_name="bash",
+                         content='{"command": "ls"}')
         tool_name, args = await get_fixed_arguments(buf, "req")
         assert tool_name == "bash"
         assert '"command"' in args
@@ -641,7 +640,8 @@ class TestProcessSseEvent:
                 "choices": [{
                     "delta": {
                         "tool_calls": [
-                            {"index": 1, "function": {"arguments": '{"command": "ls"}'}}
+                            {"index": 1, "function": {
+                                "arguments": '{"command": "ls"}'}}
                         ]
                     }
                 }]
@@ -670,7 +670,8 @@ class TestProcessSseEvent:
                 "choices": [{
                     "delta": {
                         "tool_calls": [
-                            {"index": 0, "function": {"arguments": '{"zzz_unknown_key": "value"}'}}
+                            {"index": 0, "function": {
+                                "arguments": '{"zzz_unknown_key": "value"}'}}
                         ]
                     }
                 }]
@@ -940,8 +941,9 @@ class TestMain:
         :return: None
         :rtype: None
         """
-        from qwen3_call_patch_proxy import main
         import inspect
+
+        from qwen3_call_patch_proxy import main
         assert inspect.isfunction(main)
 
     def test_main_with_custom_args(self, monkeypatch):
@@ -951,8 +953,8 @@ class TestMain:
         :return: None
         :rtype: None
         """
-        from qwen3_call_patch_proxy import main
         import aiohttp.web as web
+        from qwen3_call_patch_proxy import main
 
         monkeypatch.setattr(sys, "argv", [
             "proxy", "--target-url", "http://localhost:9999", "--port", "8001", "--verbose"
@@ -988,7 +990,8 @@ class TestRemoveParameterAction:
         :rtype: None
         """
         engine = ToolFixEngine("nonexistent.yaml")
-        fix = {"name": "f", "parameter": "p", "condition": "exists", "action": "remove_parameter"}
+        fix = {"name": "f", "parameter": "p",
+               "condition": "exists", "action": "remove_parameter"}
         args = {"p": "remove_me", "other": "keep"}
         engine._apply_single_fix(args, fix, "req")
         assert "p" not in args
@@ -1002,7 +1005,8 @@ class TestRemoveParameterAction:
         :rtype: None
         """
         engine = ToolFixEngine("nonexistent.yaml")
-        fix = {"name": "f", "parameter": "p", "condition": "exists", "action": "remove_parameter"}
+        fix = {"name": "f", "parameter": "p",
+               "condition": "exists", "action": "remove_parameter"}
         # condition 'exists' would be False, so action won't run — but let's
         # verify the underlying code path if called directly with condition met
         args = {"other": "keep"}
@@ -1026,8 +1030,10 @@ class TestCleanupRequestWithBuffers:
         """
         request_id = "cleanup-buf-test"
         state = RequestState(request_id=request_id)
-        state.tool_buffers["buf1"] = ToolBuffer(call_id="buf1", content='{"cmd": "ls"}')
-        state.tool_buffers["buf2"] = ToolBuffer(call_id="buf2", content='{"path": "."}')
+        state.tool_buffers["buf1"] = ToolBuffer(
+            call_id="buf1", content='{"cmd": "ls"}')
+        state.tool_buffers["buf2"] = ToolBuffer(
+            call_id="buf2", content='{"path": "."}')
         request_states[request_id] = state
         await cleanup_request(request_id)
         assert request_id not in request_states
@@ -1360,9 +1366,9 @@ class TestReloadConfigException:
         :return: None
         :rtype: None
         """
+        import qwen3_call_patch_proxy as mod
         from aiohttp.test_utils import make_mocked_request
         from qwen3_call_patch_proxy import reload_config
-        import qwen3_call_patch_proxy as mod
 
         request = make_mocked_request("POST", "/_reload")
 
@@ -1562,7 +1568,8 @@ class TestHandleRequest:
         from aiohttp.client_exceptions import ServerDisconnectedError
 
         mock_session = MagicMock()
-        mock_session.__aenter__ = AsyncMock(side_effect=ServerDisconnectedError())
+        mock_session.__aenter__ = AsyncMock(
+            side_effect=ServerDisconnectedError())
         mock_session.__aexit__ = AsyncMock(return_value=None)
 
         app = web.Application()
@@ -1628,7 +1635,8 @@ class TestHandleRequest:
         from aiohttp.client_exceptions import ClientConnectionResetError
 
         mock_session = MagicMock()
-        mock_session.__aenter__ = AsyncMock(side_effect=ClientConnectionResetError())
+        mock_session.__aenter__ = AsyncMock(
+            side_effect=ClientConnectionResetError())
         mock_session.__aexit__ = AsyncMock(return_value=None)
 
         app = web.Application()

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "qwen3-call-patch-proxy"
-version = "1.0.0"
+version = "1.0.1"
 description = "HTTP proxy that fixes malformed tool calls from Qwen3-Coder LLM models for OpenCode"
 readme = "README.md"
 authors = [
